@@ -1,0 +1,116 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    name: Build & Test Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout ────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. JDK 17 (required by AGP 8.x) ───────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # ── 3. Cache Gradle home + build caches ───────────────────────────────
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # ── 4. Generate gradle-wrapper.jar (binary; cannot be committed as text)
+      #       Downloads the exact Gradle version declared in gradle-wrapper.properties,
+      #       generates the wrapper JAR, then all ./gradlew calls work normally.
+      - name: Bootstrap Gradle Wrapper JAR
+        run: |
+          GRADLE_VERSION=$(grep distributionUrl gradle/wrapper/gradle-wrapper.properties \
+            | sed 's|.*gradle-\([0-9.]*\)-.*|\1|')
+          echo "Bootstrapping Gradle $GRADLE_VERSION"
+          wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
+            -O /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/
+          /tmp/gradle-${GRADLE_VERSION}/bin/gradle wrapper \
+            --gradle-version "$GRADLE_VERSION" \
+            --distribution-type bin \
+            --project-dir .
+          chmod +x gradlew
+
+      # ── 5. Android SDK ─────────────────────────────────────────────────────
+      #       ubuntu-latest ships the Android SDK; ANDROID_SDK_ROOT is preset.
+      #       We only need to accept licences and install the compile SDK.
+      - name: Accept Android SDK licences
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Install required SDK components
+        run: |
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # ── 6. local.properties (tells Gradle where the SDK is) ───────────────
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+
+      # ── 7. Validate wrapper checksum (security) ────────────────────────────
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # ── 8. Compile check (all modules) ────────────────────────────────────
+      - name: Compile sources
+        run: ./gradlew compileDebugKotlin --no-daemon --stacktrace
+
+      # ── 9. Unit tests ─────────────────────────────────────────────────────
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      # ── 10. Assemble debug APK ────────────────────────────────────────────
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # ── 11. Upload APK artifact ───────────────────────────────────────────
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      # ── 12. Upload test results ───────────────────────────────────────────
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ github.run_number }}
+          path: app/build/reports/tests/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # ── 13. Summary ───────────────────────────────────────────────────────
+      - name: Build summary
+        if: success()
+        run: |
+          APK_SIZE=$(du -sh app/build/outputs/apk/debug/app-debug.apk | cut -f1)
+          echo "## Build succeeded" >> $GITHUB_STEP_SUMMARY
+          echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| APK size | $APK_SIZE |" >> $GITHUB_STEP_SUMMARY
+          echo "| Run number | ${{ github.run_number }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | ${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY

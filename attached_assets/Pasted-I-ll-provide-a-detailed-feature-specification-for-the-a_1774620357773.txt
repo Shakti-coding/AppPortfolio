@@ -1,0 +1,162 @@
+I'll provide a detailed feature specification for the app, followed by a comprehensive prompt that you can give to a coding agent (like an AI assistant) to generate the full source code.
+
+---
+
+📋 Detailed Feature List
+
+1. Core Functionality
+
+· GitHub Repository Integration
+  · User enters a GitHub repository URL (or owner/name)
+  · App fetches repository metadata using GitHub API (v3)
+  · Automatically retrieves:
+    · Repository name
+    · Repository description
+    · Default branch name
+    · Repository icon (if available – e.g., uses the owner's avatar, or looks for a logo in the repo)
+    · README file content (rendered as Markdown)
+    · Latest commit date (to use as "build date") or user can override later
+  · Option to manually edit any fetched field (description, build date, icon) after import
+· Local Database (Room)
+  · Store all app entries with:
+    · ID (auto-generated)
+    · Name (from GitHub)
+    · Description (editable)
+    · Build date (timestamp, from GitHub latest commit or manual)
+    · GitHub URL
+    · README content (fetched and stored)
+    · Icon path (local file path – downloaded from GitHub avatar or user-selected)
+    · Manual notes / user-added description (separate field, optional)
+· User Interface
+  · List Screen:
+    · Each app shown with icon, name, short description, and date
+    · Search bar (filter by name or description)
+    · Floating action button to add new app (via GitHub URL)
+    · Swipe-to-delete or delete option
+  · Detail Screen:
+    · Full app icon, name, description (editable), build date, GitHub link (opens in browser)
+    · README rendered with proper Markdown (headings, lists, code blocks, etc.)
+    · Section for "My Notes" (editable)
+    · Edit button to modify description, date, icon, etc.
+  · Add/Edit Screen:
+    · Input field for GitHub URL (auto-fetch button)
+    · Show fetched data (pre-filled) with option to override
+    · Manual description field (text input)
+    · Build date picker
+    · Icon picker (choose from gallery or use fetched avatar)
+    · README preview (read-only while editing, but can re-fetch)
+
+2. Advanced Features
+
+· Offline Support
+  · All data is stored locally – the app works without internet after initial fetch.
+· Multiple Sorting Options
+  · Sort by name (A-Z), by date (newest first), by last modified.
+· Export/Import
+  · Export all entries to JSON (for backup)
+  · Import from JSON (restore)
+· Share APK
+  · If the user also stores the APK file path, they can share the APK directly from the app (optional, could be future extension).
+· Theming
+  · Light/Dark theme support (follows system)
+  · Material 3 design with custom colors
+
+3. Technical Stack
+
+· Language: Kotlin
+· UI: Jetpack Compose (Material 3)
+· Architecture: MVVM with Repository pattern
+· Database: Room (with TypeConverters for Date)
+· Networking: Retrofit + OkHttp for GitHub API
+· Markdown Rendering: com.mikepenz:markdown-compose
+· Image Loading: Coil
+· Date/Time: kotlinx-datetime
+· Dependency Injection: Hilt (recommended)
+· Navigation: Compose Navigation
+· Permissions: Internet (for fetching), storage (for icon selection, but using ActivityResultContracts.GetContent avoids runtime permission)
+
+4. GitHub API Endpoints Used
+
+· Repository Info: GET /repos/{owner}/{repo}
+· README: GET /repos/{owner}/{repo}/readme (returns content in base64)
+· Latest Commit: GET /repos/{owner}/{repo}/commits?per_page=1
+· Owner Avatar: from owner.avatar_url in repo info
+
+---
+
+🤖 Detailed Prompt for Coding Agent
+
+Instructions for the AI:
+
+You are to generate the complete source code for an Android application written in Kotlin using Jetpack Compose for UI. The app should allow users to manage a personal portfolio of their debug APKs by automatically fetching repository details from GitHub.
+
+Requirements
+
+1. Data Model
+   · Create a Room entity AppEntry with fields: id (String, primary key), name, description, buildDate (Long timestamp), githubUrl, readmeContent, iconPath (String, local file path), notes (String, optional user notes), lastModified (Long timestamp).
+   · Include @TypeConverters for converting Long to Date if needed.
+2. Database & DAO
+   · AppDao with CRUD operations: insert, update, delete, getAllApps (Flow), searchApps (Flow), getAppById.
+   · Use RoomDatabase and provide a singleton instance.
+3. Repository
+   · AppRepository that interacts with the DAO and also handles image saving/loading from internal storage.
+   · Functions: insertApp, updateApp, deleteApp, getAllApps, searchApps.
+   · Also a method to copy an image from a Uri to internal storage and return the absolute path.
+4. GitHub API Client
+   · Create a Retrofit service GitHubApi with endpoints:
+     · getRepo(owner: String, repo: String): Call<RepoResponse>
+     · getReadme(owner: String, repo: String): Call<ReadmeResponse>
+     · getLatestCommit(owner: String, repo: String): Call<List<CommitResponse>>
+   · Define data classes for responses (only necessary fields: name, description, owner.avatar_url, default_branch, commit date, readme content).
+   · Use OkHttp with logging interceptor (for debugging).
+   · Base URL: https://api.github.com/
+5. ViewModel
+   · AppViewModel with:
+     · apps: StateFlow<List<AppEntry>> (combined with search query)
+     · searchQuery: MutableStateFlow<String>
+     · Functions: search(query: String), insertApp, updateApp, deleteApp, fetchFromGitHub(url: String): suspend fun -> Result<FetchedData> (return data class containing name, description, avatarUrl, readme, latestCommitDate)
+     · Also a function to save image from URI.
+6. UI Screens (all using Compose)
+   · AppListScreen: Displays a list of entries using LazyColumn with search bar, FAB to add new. Each item shows icon (using Coil), name, short description (max 1 line), date. Click opens detail screen.
+   · AppDetailScreen: Shows full details, including README rendered with Markdown, notes section (editable), buttons to edit/delete, GitHub link (opens browser).
+   · AddEditAppScreen: For both adding new and editing existing. Has a field for GitHub URL and a "Fetch" button. When fetching, it calls ViewModel and shows progress, then fills in the fields (name, description, icon, readme). The user can then modify any field, optionally pick a local icon, and save. For editing, load existing data and allow changes.
+   · ImagePicker: Use rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) to pick an image and save it to internal storage.
+   · DatePicker: Use DatePickerDialog or Compose date picker to select build date.
+7. Navigation
+   · Use NavHost with routes: "list", "add", "detail/{appId}", "edit/{appId}".
+8. Theming
+   · Provide ApkPortfolioTheme with dark/light support using Material 3 colors.
+9. Permissions & Dependencies
+   · Add internet permission.
+   · Use dependencies as per latest stable versions: Compose BOM, Room, Retrofit, Coil, Markdown-compose, Hilt, etc.
+10. Error Handling
+    · Show Snackbar or dialog when fetching fails (invalid URL, network error).
+    · Gracefully handle missing README (show placeholder).
+11. Additional Features
+    · Provide sorting options (by name, by date) in the list screen via a dropdown menu in the top bar.
+    · Add an export/import feature (export to JSON file, import from JSON).
+    · Swipe to delete on list items (using Modifier.swipeable or library).
+12. Code Organization
+    · Use packages: data, data/local, data/remote, ui, ui/screens, ui/components, ui/theme, utils, di (for Hilt).
+    · Provide Hilt modules for AppDatabase, Retrofit, Repository, ViewModel.
+13. Sample Default Data
+    · Pre-populate with a couple of example entries for demonstration (optional).
+14. Edge Cases
+    · Handle the case when the GitHub URL does not exist.
+    · When fetching README, decode base64 content.
+    · If avatar URL is not available, use a default placeholder icon.
+
+Output Format
+Please generate all files with their full paths (like app/src/main/java/com/yourapp/apkportfolio/...) and provide the content of each file. Include the build.gradle (app level and project level) and the AndroidManifest.xml. Ensure the code is complete, compiles, and follows modern Android best practices.
+
+---
+
+Now, you can copy the above prompt and give it to a coding agent (like an AI assistant that can generate code) to obtain the full source code. The app will exactly match your requirements: just provide a GitHub link, and it automatically fetches README, icon, and other details, allowing manual description addition and more. 15. GitHub Actions Workflow
+
+· Include a .github/workflows/android-build.yml file that builds the project on push and pull requests, using the latest Android SDK and JDK 17, runs ./gradlew build and ./gradlew test, and optionally uploads the debug APK as an artifact.
+16. GitHub API Rate Limiting
+
+· Implement a settings screen where the user can optionally enter a GitHub Personal Access Token (PAT) to increase the API rate limit from 60 to 5,000 requests per hour.
+· Store the token securely using EncryptedSharedPreferences.
+· If a token is provided, add it to the Authorization: token YOUR_TOKEN header in all GitHub API calls.
+· Without a token, the app works but is limited to 60 requests per hour – show a warning in the settings if the limit might be reached.
